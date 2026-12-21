@@ -83,8 +83,8 @@ jobs:
           print("requested:", len(want), "found:", len(mine))
           ok = 0; bad = collections.Counter(); streak = 0
           todo = [p["id"] for p in mine[:LIMIT]]
-          for k in range(0, len(todo), 50):
-              chunk = todo[k:k + 50]
+          for k in range(0, len(todo), 25):
+              chunk = todo[k:k + 25]
               data = urllib.parse.urlencode({"include_headers": "false", "batch": json.dumps([{"method": "DELETE", "relative_url": "v23.0/" + x} for x in chunk])}).encode()
               req = urllib.request.Request("https://graph.facebook.com/", data=data, headers={"Authorization": "Bearer " + T})
               try:
