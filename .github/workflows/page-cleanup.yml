@@ -82,15 +82,25 @@ jobs:
           mine = [p for p in posts if p["id"].split("_")[1] in want]
           print("requested:", len(want), "found:", len(mine))
           ok = 0; bad = collections.Counter(); streak = 0
-          for p in mine[:LIMIT]:
-              r = call(p["id"], method="DELETE")
-              if r.get("success"):
-                  ok += 1; streak = 0
-              else:
-                  e = r.get("_err", r); bad[str(e)[:250]] += 1; streak += 1
-                  if streak >= 5 or e.get("code") in (4, 17, 32, 190, 200, 368, 613):
-                      print("stopping early"); break
-              if ok and ok % 50 == 0: print("deleted", ok, flush=True)
+          todo = [p["id"] for p in mine[:LIMIT]]
+          for k in range(0, len(todo), 50):
+              chunk = todo[k:k + 50]
+              data = urllib.parse.urlencode({"include_headers": "false", "batch": json.dumps([{"method": "DELETE", "relative_url": "v23.0/" + x} for x in chunk])}).encode()
+              req = urllib.request.Request("https://graph.facebook.com/", data=data, headers={"Authorization": "Bearer " + T})
+              try:
+                  res = json.load(urllib.request.urlopen(req, timeout=180))
+              except urllib.error.HTTPError as e:
+                  bad["batch http %s %s" % (e.code, e.read()[:200].decode(errors="ignore").replace(T, "***"))] += len(chunk); break
+              stop = False
+              for x in res:
+                  b = json.loads(x["body"]) if x and x.get("body") else {}
+                  if x and x.get("code") == 200 and (b is True or b.get("success")): ok += 1
+                  else:
+                      e = b.get("error", {}) if isinstance(b, dict) else {}
+                      bad["%s %s" % (e.get("code"), str(e.get("message"))[:120])] += 1
+                      stop = stop or e.get("code") in (4, 17, 32, 190, 200, 368, 613)
+              print("deleted", ok, "of", len(todo), flush=True)
+              if stop: print("stopping early"); break
               time.sleep(1)
           print("DELETED:", ok, "FAILED:", sum(bad.values()), dict(bad))
           PY
