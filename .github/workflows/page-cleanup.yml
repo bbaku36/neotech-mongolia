@@ -1,0 +1,86 @@
+name: Page cleanup (manual)
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "count | delete"
+        default: "count"
+      limit:
+        description: "max posts to delete in this run"
+        default: "1"
+permissions:
+  contents: read
+concurrency:
+  group: page-cleanup
+  cancel-in-progress: false
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    environment: FACEBOOK_PAGE_ACCESS_TOKEN
+    steps:
+      - name: Cleanup
+        env:
+          PAGE_ID: ${{ secrets.FACEBOOK_PAGE_ID }}
+          TOKEN: ${{ secrets.FACEBOOK_PAGE_ACCESS_TOKEN }}
+          MODE: ${{ inputs.mode }}
+          LIMIT: ${{ inputs.limit }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys, time, collections, urllib.request, urllib.parse, urllib.error
+          G = "https://graph.facebook.com/v23.0/"
+          T, PID = os.environ["TOKEN"].strip(), os.environ["PAGE_ID"].strip()
+          MODE, LIMIT = os.environ["MODE"].strip(), int(os.environ["LIMIT"])
+          EXPECT = "1012402325294084"
+          def call(path, method="GET", **q):
+              url = G + path + ("?" + urllib.parse.urlencode(q) if q else "")
+              for i in range(4):
+                  req = urllib.request.Request(url, method=method, headers={"Authorization": "Bearer " + T})
+                  try:
+                      return json.load(urllib.request.urlopen(req, timeout=60))
+                  except urllib.error.HTTPError as e:
+                      try: err = json.load(e).get("error", {})
+                      except Exception: err = {}
+                      if (e.code >= 500 or err.get("code") in (1, 2)) and i < 3:
+                          time.sleep(5 * (i + 1)); continue
+                      return {"_err": {"http": e.code, "code": err.get("code"), "sub": err.get("error_subcode"), "msg": str(err.get("message"))[:200].replace(T, "***")}}
+                  except Exception as e:
+                      if i == 3: return {"_err": {"msg": type(e).__name__}}
+                      time.sleep(5 * (i + 1))
+          me = call("me", fields="id,name")
+          print("page matches expected:", me.get("id") == EXPECT and PID == EXPECT, "| name:", me.get("name"), me.get("_err", ""))
+          if me.get("id") != EXPECT or PID != EXPECT:
+              sys.exit("Wrong page, stopping")
+          app = call("app", fields="id,name")
+          print("token app:", app.get("name"), app.get("_err", ""))
+          posts, after = [], None
+          while True:
+              q = dict(fields="id,created_time,application{id,name}", limit=50)
+              if after: q["after"] = after
+              r = call(EXPECT + "/published_posts", **q)
+              if "_err" in r:
+                  print("list error:", r["_err"]); sys.exit(1)
+              posts += r.get("data", [])
+              after = r.get("paging", {}).get("cursors", {}).get("after") if r.get("paging", {}).get("next") else None
+              if not after: break
+          c = collections.Counter((p.get("application") or {}).get("name", "(none)") for p in posts)
+          print("total posts:", len(posts)); print("by app:", dict(c))
+          for name in c:
+              d = sorted(p["created_time"][:10] for p in posts if (p.get("application") or {}).get("name", "(none)") == name)
+              print("  ", name, d[0], "->", d[-1])
+          mine = [p for p in posts if app.get("id") and (p.get("application") or {}).get("id") == app["id"] and p["created_time"][:10] >= "2026-03-31"]
+          print("auto-posted (same app, since 2026-03-31):", len(mine))
+          if MODE != "delete": sys.exit(0)
+          ok = 0; bad = collections.Counter(); streak = 0
+          for p in mine[:LIMIT]:
+              r = call(p["id"], method="DELETE")
+              if r.get("success"):
+                  ok += 1; streak = 0
+              else:
+                  e = r.get("_err", r); bad[str(e)[:250]] += 1; streak += 1
+                  if streak >= 5 or e.get("code") in (4, 17, 32, 190, 200, 368, 613):
+                      print("stopping early"); break
+              if ok and ok % 50 == 0: print("deleted", ok, flush=True)
+              time.sleep(2)
+          print("DELETED:", ok, "FAILED:", sum(bad.values()), dict(bad))
+          PY
