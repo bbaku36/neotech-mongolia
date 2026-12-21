@@ -79,7 +79,7 @@ jobs:
                   print("P", p["id"].split("_")[1], p["created_time"][:19], "app" if app.get("id") and (p.get("application") or {}).get("id") == app["id"] else "other")
           if MODE != "delete": sys.exit(0)
           want = {x.strip() for x in os.environ["IDS"].split(",") if x.strip()}
-          mine = [p for p in posts if p["id"].split("_")[1] in want and (p.get("application") or {}).get("id") == app.get("id")]
+          mine = [p for p in posts if p["id"].split("_")[1] in want]
           print("requested:", len(want), "found:", len(mine))
           ok = 0; bad = collections.Counter(); streak = 0
           for p in mine[:LIMIT]:
