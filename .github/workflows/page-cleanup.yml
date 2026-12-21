@@ -3,11 +3,14 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "count | delete"
+        description: "count | list | delete"
         default: "count"
       limit:
         description: "max posts to delete in this run"
         default: "1"
+      ids:
+        description: "post id suffixes to delete, comma separated"
+        default: ""
 permissions:
   contents: read
 concurrency:
@@ -25,6 +28,7 @@ jobs:
           TOKEN: ${{ secrets.FACEBOOK_PAGE_ACCESS_TOKEN }}
           MODE: ${{ inputs.mode }}
           LIMIT: ${{ inputs.limit }}
+          IDS: ${{ inputs.ids }}
         run: |
           python3 - <<'PY'
           import json, os, sys, time, collections, urllib.request, urllib.parse, urllib.error
@@ -70,7 +74,13 @@ jobs:
               print("  ", name, d[0], "->", d[-1])
           mine = [p for p in posts if app.get("id") and (p.get("application") or {}).get("id") == app["id"] and p["created_time"][:10] >= "2026-03-31"]
           print("auto-posted (same app, since 2026-03-31):", len(mine))
+          if MODE == "list":
+              for p in posts:
+                  print("P", p["id"].split("_")[1], p["created_time"][:19], "app" if app.get("id") and (p.get("application") or {}).get("id") == app["id"] else "other")
           if MODE != "delete": sys.exit(0)
+          want = {x.strip() for x in os.environ["IDS"].split(",") if x.strip()}
+          mine = [p for p in posts if p["id"].split("_")[1] in want and (p.get("application") or {}).get("id") == app.get("id")]
+          print("requested:", len(want), "found:", len(mine))
           ok = 0; bad = collections.Counter(); streak = 0
           for p in mine[:LIMIT]:
               r = call(p["id"], method="DELETE")
@@ -81,6 +91,6 @@ jobs:
                   if streak >= 5 or e.get("code") in (4, 17, 32, 190, 200, 368, 613):
                       print("stopping early"); break
               if ok and ok % 50 == 0: print("deleted", ok, flush=True)
-              time.sleep(2)
+              time.sleep(1)
           print("DELETED:", ok, "FAILED:", sum(bad.values()), dict(bad))
           PY
